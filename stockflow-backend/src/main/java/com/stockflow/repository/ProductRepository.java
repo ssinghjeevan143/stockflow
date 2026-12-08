@@ -8,58 +8,32 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
 
-public interface ProductRepository extends JpaRepository<Product,Long> {
+public interface ProductRepository extends JpaRepository<Product, Long> {
+    List<Product> findByOrganization_Id(Long organizationId);
 
-    List<Product> findByOrganization_id(Long organizationId);
+    Optional<Product> findByIdAndOrganization_Id(Long id, Long organizationId);
 
-    Optional<Product> findByIdAndOrganization_id(Long id,
-                                                 Long organizationId);
+    @Query("select p from Product p where p.organization.id = :organizationId and " +
+            "(lower(p.name) like lower(concat('%', :query, '%')) or " +
+            "lower(p.sku) like lower(concat('%', :query, '%'))) order by p.name")
+    List<Product> searchByOrganization(@Param("organizationId") Long organizationId,
+                                       @Param("query") String query);
 
+    @Query("select p from Product p where p.organization.id = :organizationId and " +
+            "p.quantityOnHand <= coalesce(p.lowStockThreshold, :defaultThreshold)")
+    List<Product> findLowStockProducts(@Param("organizationId") Long organizationId,
+                                       @Param("defaultThreshold") Integer defaultThreshold);
 
-    @Query("""
-           SELECT p FROM Product p
-           WHERE p.organization.id = :organizationId
-           AND p.quantityOnHand <= COALESCE(p.lowStockThreshold, :defaultThreshold)
-""")
-    List<Product> findLowStockProducts(
-           @Param("organizationId") Long organizationId,
-           @Param("defaultThreshold") Integer defaultThreshold
-    );
+    long countByOrganization_Id(Long organizationId);
 
-
-    long countByOrganization_id(Long organizationId);
-
-    @Query("""
-        SELECT COALESCE(SUM(p.quantityOnHand),0)
-        FROM Product p
-        WHERE p.organization.id = :organizationId
-""")
+    @Query("select coalesce(sum(p.quantityOnHand), 0) from Product p where p.organization.id = :organizationId")
     Long getTotalQuantity(@Param("organizationId") Long organizationId);
 
+    @Query("select count(p) from Product p where p.organization.id = :organizationId and " +
+            "p.quantityOnHand <= coalesce(p.lowStockThreshold, :defaultThreshold)")
+    Long countLowStockProducts(@Param("organizationId") Long organizationId,
+                               @Param("defaultThreshold") Integer defaultThreshold);
 
-    @Query("""
-SELECT COUNT(p)
-       FROM Product p
-       WHERE p.organization.id = :organizationId
-       AND p.quantityOnHand <=
-           COALESCE(p.lowStockThreshold, :defaultThreshold)
-""")
-    Long countLowStockProducts(
-            @Param("organizationId") Long organizationId,
-            @Param("defaultThreshold") Integer defaultThreshold
-    );
-
-
-    boolean existsByOrganization_IdAndSku(
-            Long organizationId,
-            String sku
-    );
-
-
-    boolean existsByOrganization_IdAndSkuAndIdNot(
-            Long organizationId,
-            String sku,
-            Long productId
-    );
-
+    boolean existsByOrganization_IdAndSku(Long organizationId, String sku);
+    boolean existsByOrganization_IdAndSkuAndIdNot(Long organizationId, String sku, Long productId);
 }

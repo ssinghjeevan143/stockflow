@@ -7,118 +7,107 @@ import com.stockflow.exception.DuplicateSkuException;
 import com.stockflow.exception.ResourceNotFoundException;
 import com.stockflow.repository.OrganizationRepository;
 import com.stockflow.repository.ProductRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 @Service
+@Transactional
 public class ProductService {
-
     private final ProductRepository productRepository;
     private final OrganizationRepository organizationRepository;
-    public ProductService(ProductRepository productRepository,
-                          OrganizationRepository organizationRepository) {
+
+    public ProductService(ProductRepository productRepository, OrganizationRepository organizationRepository) {
         this.productRepository = productRepository;
         this.organizationRepository = organizationRepository;
     }
 
-
-
-    //get all products belongs to an organization
+    @Transactional(readOnly = true)
     public List<Product> getAllProducts(Long organizationId) {
-        return productRepository.findByOrganization_id(organizationId);
+        return productRepository.findByOrganization_Id(organizationId);
     }
 
-
-    //get a particular product belonging to an organization
-    public Product getProductById(Long productId, Long organizationId ) {
-        return productRepository
-                .findByIdAndOrganization_id(productId, organizationId)
-                .orElseThrow(()->new ResourceNotFoundException("Product not found with ID: "+productId));
+    @Transactional(readOnly = true)
+    public Product getProductById(Long productId, Long organizationId) {
+        return productRepository.findByIdAndOrganization_Id(productId, organizationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with ID: " + productId));
     }
 
-// create product
-    public Product createProduct(ProductRequest productRequest, Long organizationId) {
-        Organization organization = organizationRepository
-                .findById(organizationId)
-                .orElseThrow(()->new ResourceNotFoundException("Organization not found with id: "+organizationId));
+    @Transactional(readOnly = true)
+    public List<Product> searchProducts(Long organizationId, String query) {
+        return productRepository.searchByOrganization(organizationId, query.trim());
+    }
 
+    public Product createProduct(ProductRequest request, Long organizationId) {
+        Organization organization = organizationRepository.findById(organizationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Organization not found with ID: " + organizationId));
+        if (productRepository.existsByOrganization_IdAndSku(organizationId, request.getSku().trim())) {
+            throw duplicateSku(request.getSku());
+        }
         Product product = new Product();
-        product.setName(productRequest.getName());
-        product.setSku(productRequest.getSku());
-        product.setDescription(productRequest.getDescription());
-        product.setQuantityOnHand(productRequest.getQuantityOnHand());
-        product.setCostPrice(productRequest.getCostPrice());
-        product.setSellingPrice(productRequest.getSellingPrice());
-        product.setLowStockThreshold(productRequest.getLowStockThreshold());
-
+        copyRequest(request, product);
         product.setOrganization(organization);
-
-        boolean skuExists =
-                productRepository.existsByOrganization_IdAndSku(
-                        organizationId,
-                        productRequest.getSku()
-                );
-
-        if (skuExists) {
-            throw new DuplicateSkuException(
-                    "SKU already exists: " + productRequest.getSku()
-            );
+        try {
+            return productRepository.saveAndFlush(product);
+        } catch (DataIntegrityViolationException ex) {
+            if (isSkuConstraintViolation(ex)) throw duplicateSku(request.getSku());
+            throw ex;
         }
-
-        return productRepository.save(product);
-
     }
 
-    //update product
-
-    public Product updateProduct(Long productId, Long organizationId, Product updatedProduct) {
-
-        // Find existing product
-        Product existingProduct = getProductById(productId, organizationId);
-
-        // Check duplicate SKU, excluding current product
-        boolean skuExists =
-                productRepository.existsByOrganization_IdAndSkuAndIdNot(
-                        organizationId,
-                        updatedProduct.getSku(),
-                        productId
-                );
-
-        if (skuExists) {
-            throw new DuplicateSkuException(
-                    "SKU already exists: " + updatedProduct.getSku()
-            );
-        }
-
-        // Update product details
-        existingProduct.setName(updatedProduct.getName());
-        existingProduct.setSku(updatedProduct.getSku());
-        existingProduct.setDescription(updatedProduct.getDescription());
-        existingProduct.setQuantityOnHand(updatedProduct.getQuantityOnHand());
-        existingProduct.setCostPrice(updatedProduct.getCostPrice());
-        existingProduct.setSellingPrice(updatedProduct.getSellingPrice());
-        existingProduct.setLowStockThreshold(updatedProduct.getLowStockThreshold());
-
-        return productRepository.save(existingProduct);
-    }
-
-
-
-    //delete product
-
-    public void deleteProduct(Long productId, Long organizationId){
+    public Product updateProduct(Long productId, Long organizationId, ProductRequest request) {
         Product product = getProductById(productId, organizationId);
-        productRepository.delete(product);
+        if (productRepository.existsByOrganization_IdAndSkuAndIdNot(
+                organizationId, request.getSku().trim(), productId)) {
+            throw duplicateSku(request.getSku());
+        }
+        copyRequest(request, product);
+        try {
+            return productRepository.saveAndFlush(product);
+        } catch (DataIntegrityViolationException ex) {
+            if (isSkuConstraintViolation(ex)) throw duplicateSku(request.getSku());
+            throw ex;
+        }
     }
 
+    public Product updateStock(Long productId, Long organizationId, Integer quantityOnHand) {
+        Product product = getProductById(productId, organizationId);
+        product.setQuantityOnHand(quantityOnHand);
+        return productRepository.save(product);
+    }
 
-    public List<Product>getLowStockProducts(Long organizationId){
-        Integer defaultThreshold = 5;
+    public void deleteProduct(Long productId, Long organizationId) {
+        productRepository.delete(getProductById(productId, organizationId));
+    }
 
-        return productRepository.findLowStockProducts(
-                organizationId,
-                defaultThreshold
-        );
+    @Transactional(readOnly = true)
+    public List<Product> getLowStockProducts(Long organizationId) {
+        return productRepository.findLowStockProducts(organizationId, 5);
+    }
+
+    private void copyRequest(ProductRequest request, Product product) {
+        product.setName(request.getName().trim());
+        product.setSku(request.getSku().trim());
+        product.setDescription(request.getDescription());
+        product.setQuantityOnHand(request.getQuantityOnHand());
+        product.setCostPrice(request.getCostPrice());
+        product.setSellingPrice(request.getSellingPrice());
+        product.setLowStockThreshold(request.getLowStockThreshold());
+    }
+
+    private DuplicateSkuException duplicateSku(String sku) {
+        return new DuplicateSkuException("SKU already exists in this organization: " + sku);
+    }
+
+    private boolean isSkuConstraintViolation(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && (message.toLowerCase().contains("uk_product_org_sku")
+                    || message.toLowerCase().contains("organization_id, sku")
+                    || message.toLowerCase().contains("organization_id_sku"))) return true;
+        }
+        return false;
     }
 }
