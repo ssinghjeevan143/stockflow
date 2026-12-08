@@ -1,9 +1,13 @@
 package com.stockflow.controller;
 
 import com.stockflow.dto.ProductRequest;
-import com.stockflow.entity.Product;
+import com.stockflow.dto.ProductResponse;
+import com.stockflow.dto.StockQuantityRequest;
 import com.stockflow.service.ProductService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -13,55 +17,50 @@ import java.util.List;
 public class ProductController {
 
     private final ProductService productService;
+
     public ProductController(ProductService productService) {
         this.productService = productService;
     }
 
     @PostMapping
-    public Product createProduct(@Valid @RequestBody ProductRequest productRequest,
-                                 @RequestParam Long organizationId
-                                 ){
-        return productService.createProduct(productRequest, organizationId);
+    @ResponseStatus(HttpStatus.CREATED)
+    public ProductResponse createProduct(@Valid @RequestBody ProductRequest request,
+                                         @AuthenticationPrincipal(expression = "organizationId") Long organizationId) {
+        return productService.createProduct(request, organizationId);
     }
 
     @GetMapping
-    public List<Product> getAllProducts(@RequestParam Long organizationId){
-        return productService.getAllProducts(organizationId);
+    public List<ProductResponse> getAllProducts(@AuthenticationPrincipal(expression = "organizationId") Long organizationId,
+                                                @RequestParam(required = false) String search) {
+        return search == null || search.isBlank()
+                ? productService.getAllProducts(organizationId)
+                : productService.searchProducts(organizationId, search);
     }
 
-
     @GetMapping("/{productId}")
-    public Product getProductById(
-            @PathVariable Long productId,
-            @RequestParam Long organizationId
-    ){
+    public ProductResponse getProductById(@PathVariable Long productId,
+                                          @AuthenticationPrincipal(expression = "organizationId") Long organizationId) {
         return productService.getProductById(productId, organizationId);
     }
 
+    @PutMapping("/{productId}")
+    public ProductResponse updateProduct(@PathVariable Long productId,
+                                         @Valid @RequestBody ProductRequest request,
+                                         @AuthenticationPrincipal(expression = "organizationId") Long organizationId) {
+        return productService.updateProduct(productId, organizationId, request);
+    }
 
-    public Product updateProduct(
-            @PathVariable Long productId,
-            @RequestParam Long organizationId,
-            @Valid @RequestBody ProductRequest productRequest
-    ){
-        Product updatedProduct = new Product();
-
-        updatedProduct.setName(productRequest.getName());
-        updatedProduct.setSku(productRequest.getSku());
-        updatedProduct.setDescription(productRequest.getDescription());
-        updatedProduct.setQuantityOnHand(productRequest.getQuantityOnHand());
-        updatedProduct.setCostPrice(productRequest.getCostPrice());
-        updatedProduct.setSellingPrice(productRequest.getSellingPrice());
-        updatedProduct.setLowStockThreshold(productRequest.getLowStockThreshold());
-
-        return  productService.updateProduct(productId, organizationId, updatedProduct);
+    @PatchMapping("/{productId}/stock")
+    public ProductResponse updateStock(@PathVariable Long productId,
+                                       @Valid @RequestBody StockQuantityRequest request,
+                                       @AuthenticationPrincipal(expression = "organizationId") Long organizationId) {
+        return productService.updateStock(productId, organizationId, request);
     }
 
     @DeleteMapping("/{productId}")
-    public String deleteProduct( @PathVariable Long productId, @RequestParam Long organizationId){
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteProduct(@PathVariable Long productId,
+                              @AuthenticationPrincipal(expression = "organizationId") Long organizationId) {
         productService.deleteProduct(productId, organizationId);
-
-        return "Product deleted successfully";
     }
-
 }
